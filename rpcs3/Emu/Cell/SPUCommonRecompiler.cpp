@@ -201,6 +201,10 @@ static void ghc_cpp_trampoline(u64 fn_target, native_asm& c, auto& args)
 	c.mov(args[2], a64::x21);
 	c.mov(args[3], a64::x22);
 
+	// Return to the gateway
+	c.mov(a64::x15, Imm(::offset32(&spu_thread::hv_ctx, &rpcs3::hypervisor_context_t::regs)));
+	c.ldr(a64::x30, arm::Mem(a64::x19, a64::x15));
+
 	c.mov(a64::x15, Imm(fn_target));
 	c.br(a64::x15);
 }
