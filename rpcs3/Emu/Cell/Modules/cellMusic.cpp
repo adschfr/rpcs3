@@ -6,6 +6,7 @@
 #include "Emu/Io/music_handler_base.h"
 #include "Emu/emu_callbacks.h"
 #include "Emu/VFS.h"
+#include "Emu/System.h"
 #include "Emu/RSX/Overlays/overlay_media_list_dialog.h"
 #include "cellSearch.h"
 #include "cellSpurs.h"
@@ -126,13 +127,47 @@ public:
 					return;
 				}
 
-				// Play the next song
-				if (const error_code error = set_playback_command(CELL_MUSIC_PB_CMD_NEXT_TRACK))
-				{
-					cellMusic.error("Failed to play next track. error=0x%x", +error);
-				}
+				handle_end_of_media();
 			}
 		});
+	}
+
+	// Called from the state thread after the current track finished playing
+	void handle_end_of_media()
+	{
+		if (thread_ctrl::state() == thread_state::aborting || Emu.IsStopped())
+		{
+			return;
+		}
+
+		bool is_list = false;
+		{
+			std::lock_guard lock(mtx);
+			is_list = current_selection_context.content_type == CELL_SEARCH_CONTENTTYPE_MUSICLIST;
+		}
+
+		if (is_list)
+		{
+			// Play the next song
+			const error_code error = set_playback_command(CELL_MUSIC_PB_CMD_NEXT_TRACK);
+
+			if (error == CELL_OK)
+			{
+				return;
+			}
+
+			if (error + 0u != CELL_MUSIC_ERROR_NO_MORE_CONTENT)
+			{
+				cellMusic.error("Failed to play next track. error=0x%x", +error);
+			}
+		}
+
+		// Stop the playback at the end of a single track or playlist
+		if (handler->get_state() == CELL_MUSIC_PB_STATUS_PLAY)
+		{
+			cellMusic.notice("End of media reached and no next track. Stopping playback.");
+			handler->stop();
+		}
 	}
 
 	music_state(utils::serial& ar)
