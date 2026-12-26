@@ -1,4 +1,5 @@
 #include "gs_frame.h"
+#include "macos_display_mode.h"
 #include "gui_settings.h"
 
 #include "Utilities/Config.h"
@@ -138,6 +139,22 @@ gs_frame::gs_frame(QScreen* screen, const QRect& geometry, const QIcon& appIcon,
 			m_visibility = visibility; // Only save "visible" visibility
 		}
 		handle_cursor(visibility, true, false, true);
+
+		// Use the native display mode after the fullscreen transition
+		if (visibility == Visibility::FullScreen && g_cfg.misc.native_display_mode_in_fullscreen)
+		{
+			QTimer::singleShot(1500, this, [this]()
+			{
+				if (this->visibility() == Visibility::FullScreen)
+				{
+					macos_display_mode::enter_native(this);
+				}
+			});
+		}
+		else if (visibility != Visibility::FullScreen)
+		{
+			macos_display_mode::restore();
+		}
 	});
 
 	// Change cursor when this window gets or loses focus.
@@ -161,6 +178,8 @@ gs_frame::~gs_frame()
 	g_user_asked_for_frame_capture = false;
 	g_user_asked_for_fullscreen = false;
 	pad::g_home_menu_requested = false;
+
+	macos_display_mode::restore();
 
 	// Save active screen to gui settings
 	const QScreen* current_screen = screen();

@@ -50,6 +50,7 @@ add_library(rpcs3_ui STATIC
     gui_application.cpp
     gl_gs_frame.cpp
     gs_frame.cpp
+    macos_display_mode.cpp
     gui_game_info.cpp
     gui_settings.cpp
     infinity_dialog.cpp
@@ -236,3 +237,7 @@ target_link_libraries(rpcs3_ui
         3rdparty::libpng
         3rdparty::7zip
         3rdparty::rtmidi)
+
+if(APPLE)
+    target_link_libraries(rpcs3_ui PRIVATE "-framework CoreGraphics")
+endif()
