@@ -768,7 +768,12 @@ void gui_application::create_callbacks()
 			}
 
 			gui_log.notice("Quitting gui application (force_quit=%d, no-gui=%d)", force_quit, no_gui);
+#ifdef __APPLE__
+			// Leave the event loop
+			QCoreApplication::exit(0);
+#else
 			quit();
+#endif
 			return true;
 		}
 
