@@ -10,6 +10,17 @@
 #include <system_error>
 #endif
 
+#ifdef __APPLE__
+#include <CoreAudio/CoreAudio.h>
+
+static constexpr AudioObjectPropertyAddress default_output_device_address =
+{
+	kAudioHardwarePropertyDefaultOutputDevice,
+	kAudioObjectPropertyScopeGlobal,
+	kAudioObjectPropertyElementMain
+};
+#endif
+
 LOG_CHANNEL(Cubeb);
 
 CubebBackend::CubebBackend()
@@ -39,6 +50,17 @@ CubebBackend::CubebBackend()
 		m_dev_collection_cb_enabled = true;
 	}
 
+#ifdef __APPLE__
+	if (OSStatus err = AudioObjectAddPropertyListener(kAudioObjectSystemObject, &default_output_device_address, default_device_changed_cb, this))
+	{
+		Cubeb.error("AudioObjectAddPropertyListener() failed: %d", err);
+	}
+	else
+	{
+		m_default_dev_listener_enabled = true;
+	}
+#endif
+
 	cubeb_set_log_callback(CUBEB_LOG_NORMAL, log_cb);
 
 	Cubeb.notice("Using backend %s", cubeb_get_backend_id(ctx));
@@ -49,6 +71,16 @@ CubebBackend::CubebBackend()
 
 CubebBackend::~CubebBackend()
 {
+#ifdef __APPLE__
+	if (m_default_dev_listener_enabled)
+	{
+		if (OSStatus err = AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &default_output_device_address, default_device_changed_cb, this))
+		{
+			Cubeb.error("AudioObjectRemovePropertyListener() failed: %d", err);
+		}
+	}
+#endif
+
 	Close();
 
 	if (m_dev_collection_cb_enabled)
@@ -493,6 +525,37 @@ void CubebBackend::device_collection_changed_cb(cubeb* context, void* user_ptr)
 		cubeb->m_state_callback(AudioStateEvent::DEFAULT_DEVICE_MAYBE_CHANGED);
 	}
 }
+
+#ifdef __APPLE__
+s32 CubebBackend::default_device_changed_cb(u32 /*object_id*/, u32 /*num_addresses*/, const AudioObjectPropertyAddress* /*addresses*/, void* user_ptr)
+{
+	Cubeb.notice("Default output device changed");
+
+	CubebBackend* const cubeb = static_cast<CubebBackend*>(user_ptr);
+	ensure(cubeb);
+
+	if (cubeb->m_reset_req.observe())
+	{
+		return noErr;
+	}
+
+	std::lock_guard cb_lock{cubeb->m_state_cb_mutex};
+
+	// Non default device is used (or default device cannot be detected)
+	if (cubeb->m_default_device.empty())
+	{
+		Cubeb.notice("Skipping default device notification");
+		return noErr;
+	}
+
+	if (cubeb->m_state_callback)
+	{
+		cubeb->m_state_callback(AudioStateEvent::DEFAULT_DEVICE_MAYBE_CHANGED);
+	}
+
+	return noErr;
+}
+#endif
 
 void CubebBackend::log_cb(const char* fmt, ...)
 {

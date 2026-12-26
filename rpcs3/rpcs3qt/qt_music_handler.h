@@ -2,6 +2,7 @@
 
 #include "Emu/Io/music_handler_base.h"
 
+#include <QMediaDevices>
 #include <QMediaPlayer>
 #include <QObject>
 #include <mutex>
@@ -27,9 +28,11 @@ private Q_SLOTS:
 	void handle_music_state(QMediaPlayer::PlaybackState state);
 	void handle_music_error(QMediaPlayer::Error error, const QString& errorString);
 	void handle_volume_change(float volume) const;
+	void update_audio_output_device();
 
 private:
 	mutable std::mutex m_mutex;
+	std::unique_ptr<QMediaDevices> m_media_devices;
 	std::unique_ptr<QMediaPlayer> m_media_player;
 	std::string m_path;
 };

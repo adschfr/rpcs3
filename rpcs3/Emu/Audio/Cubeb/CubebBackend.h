@@ -53,6 +53,12 @@ private:
 	static void device_collection_changed_cb(cubeb* context, void* user_ptr);
 	static void log_cb(const char *fmt, ...);
 
+#ifdef __APPLE__
+	// Listen for a changed default output device
+	bool m_default_dev_listener_enabled = false;
+	static s32 default_device_changed_cb(u32 object_id, u32 num_addresses, const struct AudioObjectPropertyAddress* addresses, void* user_ptr);
+#endif
+
 	struct device_handle
 	{
 		cubeb_devid handle{};

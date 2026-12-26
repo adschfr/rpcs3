@@ -1,9 +1,12 @@
 #include "qt_music_handler.h"
 #include "Emu/Cell/Modules/cellMusic.h"
 #include "Emu/System.h"
+#include "Emu/system_config.h"
+#include "Emu/Audio/audio_device_enumerator.h"
 #include "util/logs.hpp"
 #include "Utilities/File.h"
 
+#include <QAudioDevice>
 #include <QAudioOutput>
 #include <QUrl>
 
@@ -83,6 +86,11 @@ qt_music_handler::qt_music_handler()
 		connect(m_media_player.get(), &QMediaPlayer::playbackStateChanged, this, &qt_music_handler::handle_music_state);
 		connect(m_media_player.get(), &QMediaPlayer::errorOccurred, this, &qt_music_handler::handle_music_error);
 		connect(m_media_player->audioOutput(), &QAudioOutput::volumeChanged, this, &qt_music_handler::handle_volume_change);
+
+		// Follow the configured audio device
+		m_media_devices = std::make_unique<QMediaDevices>();
+		connect(m_media_devices.get(), &QMediaDevices::audioOutputsChanged, this, &qt_music_handler::update_audio_output_device);
+		update_audio_output_device();
 	});
 }
 
@@ -91,6 +99,7 @@ qt_music_handler::~qt_music_handler()
 	Emu.BlockingCallFromMainThread([this]()
 	{
 		music_log.notice("Destroying Qt music handler...");
+		m_media_devices.reset();
 		m_media_player->stop();
 		m_media_player.reset();
 	});
@@ -264,4 +273,45 @@ void qt_music_handler::handle_music_error(QMediaPlayer::Error error, const QStri
 void qt_music_handler::handle_volume_change(float volume) const
 {
 	music_log.notice("Volume changed: %f", volume);
+}
+
+void qt_music_handler::update_audio_output_device()
+{
+	if (!m_media_player || !m_media_player->audioOutput())
+	{
+		return;
+	}
+
+	const std::string dev_id = g_cfg.audio.audio_device.to_string();
+	QAudioDevice device = QMediaDevices::defaultAudioOutput();
+
+	if (!dev_id.empty() && dev_id != audio_device_enumerator::DEFAULT_DEV_ID)
+	{
+		bool found = false;
+
+		for (const QAudioDevice& output : QMediaDevices::audioOutputs())
+		{
+			if (output.id().toStdString() == dev_id)
+			{
+				device = output;
+				found = true;
+				break;
+			}
+		}
+
+		if (!found)
+		{
+			music_log.warning("Audio device '%s' not found. Using default device.", dev_id);
+		}
+	}
+
+	QAudioOutput* audio_output = m_media_player->audioOutput();
+
+	if (audio_output->device() == device)
+	{
+		return;
+	}
+
+	music_log.notice("Using audio output device '%s' (id='%s')", device.description().toStdString(), device.id().toStdString());
+	audio_output->setDevice(device);
 }
