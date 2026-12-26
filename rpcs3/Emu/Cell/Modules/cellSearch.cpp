@@ -272,6 +272,85 @@ void populate_music_info(CellSearchMusicInfo& info, const utils::media_info& mi,
 		info.samplingRate, info.quantizationBitrate, info.playCount, info.drmEncrypted, info.codec, info.status);
 }
 
+static shared_ptr<search_content_t> find_content_by_id(const CellSearchContentId& content_id)
+{
+	u64 hash;
+	std::memcpy(&hash, content_id.data, sizeof(hash));
+
+	auto& content_map = g_fxo->get<content_id_map>();
+	{
+		std::lock_guard lock(content_map.mutex);
+		if (const auto found = content_map.map.find(hash); found != content_map.map.end())
+		{
+			return found->second;
+		}
+	}
+
+	// Look for a music file with this content ID
+	std::vector<std::string> directories{"/dev_hdd0/music"};
+	while (!directories.empty())
+	{
+		std::string directory = std::move(directories.back());
+		directories.pop_back();
+
+		for (auto&& item : fs::dir(vfs::get(directory)))
+		{
+			item.name = vfs::unescape(item.name);
+			if (item.name == "." || item.name == "..")
+			{
+				continue;
+			}
+
+			std::string path = directory + "/" + item.name;
+			if (item.is_directory)
+			{
+				directories.push_back(std::move(path));
+				continue;
+			}
+
+			if (std::hash<std::string>()(path) != hash)
+			{
+				continue;
+			}
+
+			const auto [success, mi] = utils::get_media_info(vfs::get(path), 1); // AVMEDIA_TYPE_AUDIO
+			if (!success)
+			{
+				continue;
+			}
+
+			auto content = make_shared<search_content_t>();
+			content->type = CELL_SEARCH_CONTENTTYPE_MUSIC;
+			populate_music_info(content->data.music, mi, item);
+
+			if (path.size() > CELL_SEARCH_PATH_LEN_MAX)
+			{
+				const auto ext_offset = item.name.find_last_of('.');
+				std::string link = link_base + std::to_string(hash);
+				if (ext_offset != std::string::npos)
+				{
+					link += item.name.substr(ext_offset);
+				}
+				strcpy_trunc(content->infoPath.contentPath, link);
+
+				auto& search = g_fxo->get<search_info>();
+				std::lock_guard lock(search.links_mutex);
+				search.content_links.emplace(std::move(link), search_info::link_data{.path = path, .is_dir = false});
+			}
+			else
+			{
+				strcpy_trunc(content->infoPath.contentPath, path);
+			}
+
+			cellSearch.notice("Recovered music content ID 0x%x from '%s'", hash, path);
+			std::lock_guard lock(content_map.mutex);
+			return content_map.map.emplace(hash, std::move(content)).first->second;
+		}
+	}
+
+	return {};
+}
+
 void populate_video_info(CellSearchVideoInfo& info, const utils::media_info& mi, const fs::dir_entry& item)
 {
 	parse_metadata(info.albumTitle, mi, "album", "Unknown Album", CELL_SEARCH_TITLE_LEN_MAX);
@@ -1462,11 +1541,8 @@ error_code cellSearchGetContentInfoByContentId(vm::cptr<CellSearchContentId> con
 		return error;
 	}
 
-	auto& content_map = g_fxo->get<content_id_map>();
-	auto found = content_map.map.find(*reinterpret_cast<const u64*>(contentId->data));
-	if (found != content_map.map.end())
+	if (const auto content_info = find_content_by_id(*contentId))
 	{
-		const auto& content_info = found->second;
 		switch (content_info->type)
 		{
 		case CELL_SEARCH_CONTENTTYPE_MUSIC:
@@ -1496,7 +1572,7 @@ error_code cellSearchGetContentInfoByContentId(vm::cptr<CellSearchContentId> con
 
 		*outContentType = content_info->type;
 	}
-	else // content ID not found, perform a search first
+	else
 	{
 		return CELL_SEARCH_ERROR_CONTENT_NOT_FOUND;
 	}
@@ -1818,15 +1894,12 @@ error_code cellSearchGetMusicSelectionContextOfSingleTrack(vm::cptr<CellSearchCo
 		return error;
 	}
 
-	auto& content_map = g_fxo->get<content_id_map>();
-	auto found = content_map.map.find(*reinterpret_cast<const u64*>(contentId->data));
-	if (found == content_map.map.end())
+	const auto content_info = find_content_by_id(*contentId);
+	if (!content_info)
 	{
-		// content ID not found, perform a search first
 		return CELL_SEARCH_ERROR_CONTENT_NOT_FOUND;
 	}
 
-	const auto& content_info = found->second;
 	if (content_info->type != CELL_SEARCH_CONTENTTYPE_MUSIC)
 	{
 		return CELL_SEARCH_ERROR_INVALID_CONTENTTYPE;
